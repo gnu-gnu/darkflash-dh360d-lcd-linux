@@ -224,6 +224,24 @@ the field order turns out to differ again.
 
 The reporter found this project's explanation of the host-side daemon approach helpful and shared a working Linux setup for their MAX unit. They also plan to publish their MAX-specific implementation. See the issue for details of the reported setup.
 
+## Running the tests
+
+GitHub Actions runs the regression suite on pull requests and pushes to
+`main`. To run the same checks on Linux, use Python 3, `dash` and standard
+Linux command-line tools from the repository root.
+
+```sh
+dash -n install.sh
+dash -n uninstall.sh
+python3 -m unittest discover -s tests -v
+```
+
+Run as a regular user. The tests use temporary directories for installation
+and sensor files, with stand-ins for system services, module loading and
+`pyserial`. They check the LCD frame bytes without a connected cooler.
+Actual driver loading, service startup and the physical display still need
+hardware testing.
+
 ## Related projects
 
 - [bijang5353/darkflash-dh360d-linux](https://github.com/bijang5353/darkflash-dh360d-linux) — same `1f3a:0008` device; the starting point for the frame structure, though the field order differs from what we measured

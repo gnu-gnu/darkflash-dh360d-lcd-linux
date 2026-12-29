@@ -20,8 +20,8 @@ each number with bit 1 flipped (off by +/-2).
 Environment:
     DH360D_PORT       serial port (default: /dev/darkflash_lcd, then /dev/ttyACM0)
     DH360D_INTERVAL   seconds between frames (default: 1.0)
-    DH360D_FAN        which fan to read pump RPM from: an nct67xx fan name
-                      such as "fan2", or an absolute fan*_input path.
+    DH360D_FAN        pump RPM source, e.g. "fan2" on nct67xx or it86xx,
+                      or an absolute fan*_input path.
                       Unset means "do not report RPM" (sends 0).
                       Run `dh360d-daemon --list-fans` to find yours.
 """
@@ -60,7 +60,7 @@ def _hwmon_name(path):
 
 
 def _find_superio():
-    """Any Nuvoton NCT67xx Super-I/O hwmon (nct6796, nct6775, nct6798, ...)."""
+    """Find the first Nuvoton nct67xx or ITE it86xx hwmon device."""
     for h in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
         if _hwmon_name(h).startswith(("nct67", "it86")):
             return h
@@ -68,7 +68,7 @@ def _find_superio():
 
 
 def find_temp_input():
-    """coretemp 'Package id 0', falling back to that chip's first temp input."""
+    """Prefer coretemp 'Package id 0' or k10temp 'Tctl', then the first input."""
     for h in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
         if _hwmon_name(h) not in ("coretemp", "k10temp"):
             continue
@@ -202,12 +202,13 @@ def list_fans():
             print(f"  {os.path.basename(fi)[:-6]:6s} {rpm:6d} rpm   ({name})  {fi}")
     if not found:
         print("  no fan inputs found.")
-        print("  On many boards the Super-I/O driver is not autoloaded; try:")
-        print("      sudo modprobe nct6775")
+        print("  For Nuvoton nct67xx, try sudo modprobe nct6775.")
+        print("  For ITE it86xx, check it87 support for your board and kernel.")
+        print("  After loading the driver, run --list-fans again and restart dh360d.")
         return
     print()
-    print("  The pump is normally the fastest steady fan (2000-3500 rpm).")
-    print("  Set DH360D_FAN in /etc/default/dh360d to its name, e.g. DH360D_FAN=fan2")
+    print("  Match the pump to its physical header. Set DH360D_FAN in /etc/default/dh360d.")
+    print("  Use a name like fan2 on nct67xx or it86xx, or an absolute fan*_input path.")
 
 
 def main():

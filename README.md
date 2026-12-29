@@ -26,8 +26,9 @@ writes frames to the serial port.
 
 ## Install
 
-Requires Python 3 and `pyserial`. No other dependencies (`psutil` is not
-needed — readings come straight from `/sys` and `/proc`).
+The daemon requires Python 3 and `pyserial`. It reads Linux `hwmon` and
+`/proc` directly. The installer uses systemd and udev. For pump RPM, the
+kernel also needs a driver for your motherboard's fan controller.
 
 ```sh
 sudo apt install python3-serial      # Debian/Ubuntu
@@ -36,7 +37,7 @@ cd darkflash-dh360d-lcd-linux
 sudo ./install.sh
 ```
 
-`install.sh` places:
+The installer keeps your existing `/etc/default/dh360d` on upgrades.
 
 | path | purpose |
 |---|---|
@@ -44,17 +45,19 @@ sudo ./install.sh
 | `/etc/systemd/system/dh360d.service` | starts it at boot |
 | `/etc/default/dh360d` | configuration |
 | `/etc/udev/rules.d/99-darkflash-lcd.rules` | stable `/dev/darkflash_lcd` symlink |
-| `/etc/modules-load.d/nct6775.conf` | loads the Super-I/O driver (see below) |
+| `/etc/modules-load.d/nct6775.conf` | load the Nuvoton driver on boot when an `nct67*` device is detected |
 
-Then pick your pump fan:
+Run `--list-fans` and match the pump to the header it is plugged into.
+If the header is missing, check [fan drivers](#fan-drivers) below.
 
 ```sh
 dh360d-daemon --list-fans
-sudoedit /etc/default/dh360d        # set DH360D_FAN=fan2
+sudoedit /etc/default/dh360d        # e.g. DH360D_FAN=fan2
 sudo systemctl restart dh360d
 ```
 
-Uninstall with `sudo ./uninstall.sh`.
+Restart the service after an upgrade even if your settings are unchanged.
+Uninstall with `sudo ./uninstall.sh` to keep your fan settings for later.
 
 ## Configuration
 
@@ -62,26 +65,56 @@ Uninstall with `sudo ./uninstall.sh`.
 
 | variable | default | meaning |
 |---|---|---|
-| `DH360D_FAN` | *(unset)* | which fan to report as pump RPM — an `nct67xx` fan name like `fan2`, or an absolute `fan*_input` path. Unset reports 0. |
+| `DH360D_FAN` | *(unset)* | Pump RPM source. Use a name like `fan2` on `nct67*` or `it86*`, or an absolute `fan*_input` path. Unset reports 0. |
 | `DH360D_INTERVAL` | `1.0` | seconds between frames |
 | `DH360D_PORT` | `/dev/darkflash_lcd` | serial port; falls back to `/dev/ttyACM0` |
 
-## Two things that will probably bite you too
+## Sensor setup
 
-### Your fan sensors may not exist until you load a module
+CPU temperature and pump RPM come from separate devices. Choose the fan
+driver by the motherboard's Super-I/O chip, regardless of CPU brand.
 
-On my board (ASUS WS X299 SAGE/10G, NCT6796D) the kernel did **not** autoload
-the Super-I/O driver. `/sys/class/hwmon` had `coretemp`, `nvme` and `asus` —
-and not a single `fan*_input` anywhere. There was no way to read the pump
-speed at all.
+| Reading | Device | Preferred input |
+|---|---|---|
+| Intel CPU temperature | `coretemp` | `Package id 0` |
+| AMD CPU temperature | [`k10temp`](https://docs.kernel.org/hwmon/k10temp.html) | `Tctl` (the cooling control temperature, which can differ from `Tdie`) |
+| Pump RPM | Nuvoton `nct67*` or ITE `it86*` | The fan you select with `DH360D_FAN` |
+
+If the CPU label is missing, the daemon uses the first temperature input on
+that chip. It discovers both sensors at startup. After loading a driver,
+restart the service with `sudo systemctl restart dh360d`.
+
+### Fan drivers
+
+Check the sensor names and fan inputs that Linux currently exposes.
 
 ```sh
-sudo modprobe nct6775
+cat /sys/class/hwmon/hwmon*/name
+dh360d-daemon --list-fans
 ```
 
-That brought up an `nct6796` hwmon with 7 fan inputs. `install.sh` writes
-`/etc/modules-load.d/nct6775.conf` so it survives reboots. Without it the
-daemon still runs fine, it just reports RPM as 0.
+**Nuvoton NCT67xx.** My ASUS WS X299 SAGE/10G only exposed its seven fan
+inputs after `sudo modprobe nct6775`. The installer tries this if neither
+`nct67*` nor `it86*` is visible. It adds the boot configuration only if
+`nct67*` appears and preserves any existing file.
+
+**ITE IT86xx.** If `it86*` is already visible, the installer skips the
+Nuvoton probe. If your ITE chip is missing, check whether your kernel's
+[`it87` driver](https://docs.kernel.org/hwmon/it87.html) supports the exact
+chip. On a supported board, try
+`sudo modprobe it87` and repeat the checks above. The IT8689E setup in
+[PR #2](https://github.com/gnu-gnu/darkflash-dh360d-lcd-linux/pull/2)
+used an `it87` DKMS module. The installer leaves `it87` installation and
+boot loading to you.
+
+If you upgraded an ITE board from an older release, check
+`/etc/modules-load.d/nct6775.conf`. The old installer added it on every
+board. The new installer leaves existing files in place.
+
+**Other controllers.** Use the full `fan*_input` path from `--list-fans` if
+the controller does not match either prefix or if you need to select a
+specific device. A short name selects the first matching controller.
+Paths containing `hwmonN` can change after a reboot.
 
 ### Do not autodetect the pump as "the fastest fan"
 
@@ -93,10 +126,8 @@ Also worth knowing: in my own build the pump is wired to the **CPU_FAN**
 header, not the pump header, because the pump header made the BIOS complain
 about a missing CPU fan at every boot. That is my setup, not a general rule —
 but it does mean "the pump is on the pump header" is not a safe assumption.
-Check with `--list-fans` and look for the steady 2000–3500 rpm one.
-
-Since hwmon numbering shifts between boots, the daemon locates the chip by
-name and only pins the fan index.
+Check the header against your board's firmware readings. On my machine the
+pump runs steadily around 2000–3500 rpm.
 
 ## The protocol
 
@@ -137,8 +168,12 @@ sudo /usr/local/bin/dh360d-daemon -v     # prints sources and every frame
 sudo systemctl start dh360d
 ```
 
-**RPM shows 0.** The Super-I/O module is not loaded, or `DH360D_FAN` is unset
-or names a fan that does not exist. `dh360d-daemon --list-fans`.
+The manual `-v` command runs outside systemd. To test the pump too, pass
+your fan setting explicitly, e.g. `sudo env DH360D_FAN=fan2 dh360d-daemon -v`.
+
+**RPM shows 0.** Run `dh360d-daemon --list-fans`. If the pump is missing,
+check the [fan driver](#fan-drivers). Otherwise, verify `DH360D_FAN` in
+`/etc/default/dh360d` and restart the service. An unset value sends 0.
 
 **Numbers off by 2.** Something is sending raw values without the `XOR 2`
 compensation.
@@ -147,11 +182,17 @@ compensation.
 
 ## Compatibility
 
-Everything here — the protocol, the `XOR 2` rule, the field order — was
-measured on exactly one machine. Treat it as one confirmed data point, not as
-a spec.
+### Sensor configurations
 
-### Test environment
+| Motherboard | CPU temperature | Pump RPM | Tested by |
+|---|---|---|---|
+| ASUS WS X299 SAGE/10G | Intel Core i9-10900X, `coretemp` | Nuvoton NCT6796D, `nct6775` | Maintainer |
+| Gigabyte B550 AORUS ELITE AX V2 | AMD Ryzen, `k10temp` | ITE IT8689E, `it87` DKMS | [ranovak608 in PR #2](https://github.com/gnu-gnu/darkflash-dh360d-lcd-linux/pull/2) |
+
+### Original protocol test environment
+
+I measured the frame layout and `XOR 2` behavior on the following system.
+Other LCD variants may use a different protocol.
 
 | | |
 |---|---|
@@ -168,10 +209,8 @@ a spec.
 | systemd | 255 |
 | Pump header | wired to **CPU_FAN**, reads as `nct6796/fan2` |
 
-Nothing here depends on a recent kernel or Python — the daemon uses only
-`/sys`, `/proc` and pyserial — so older distributions should be fine. The
-parts most likely to differ on your machine are which Super-I/O chip you have
-and which fan index the pump lands on.
+Kernel support for the sensor chip and the pump header assignment vary by
+motherboard. Check both before copying the fan setting from this example.
 
 ### Other models
 

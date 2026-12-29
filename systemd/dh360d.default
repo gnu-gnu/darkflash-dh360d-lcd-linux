@@ -3,12 +3,11 @@
 
 # Which fan to report as pump RPM.
 #
-# Either an nct67xx fan name (fan1, fan2, ...) or an absolute fan*_input path.
+# Use a fan name (e.g. fan2) on nct67xx or it86xx, or an absolute fan*_input path.
 # Leave unset to report 0.
 #
 # Find yours with:   dh360d-daemon --list-fans
-# The pump is the steady 2000-3500 rpm one. Do not assume it is on the pump
-# header - it may well be wired to CPU_FAN.
+# Match the pump to its physical header. It may be wired to CPU_FAN.
 #
 #DH360D_FAN=fan2
 

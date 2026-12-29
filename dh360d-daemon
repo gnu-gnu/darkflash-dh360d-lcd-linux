@@ -62,7 +62,7 @@ def _hwmon_name(path):
 def _find_superio():
     """Any Nuvoton NCT67xx Super-I/O hwmon (nct6796, nct6775, nct6798, ...)."""
     for h in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
-        if _hwmon_name(h).startswith("nct67"):
+        if _hwmon_name(h).startswith(("nct67", "it86")):
             return h
     return None
 
@@ -70,11 +70,11 @@ def _find_superio():
 def find_temp_input():
     """coretemp 'Package id 0', falling back to that chip's first temp input."""
     for h in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
-        if _hwmon_name(h) != "coretemp":
+        if _hwmon_name(h) not in ("coretemp", "k10temp"):
             continue
         for lp in sorted(glob.glob(os.path.join(h, "temp*_label"))):
             try:
-                if _read(lp) == "Package id 0":
+                if _read(lp) in ("Package id 0", "Tctl"):
                     return lp[: -len("_label")] + "_input"
             except OSError:
                 continue
